@@ -39,3 +39,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local Ask J. service
+.uv-cache/
+.uv-python/
+.venv/
+.ask-j/
+__pycache__/

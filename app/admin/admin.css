@@ -1,0 +1,22 @@
+.admin { max-width: 1120px; margin: auto; padding: 32px 5vw 80px; }
+.admin h1 { position: static; color: var(--ink); mix-blend-mode: normal; font-size: clamp(80px,12vw,150px); margin: 24px 0 12px; }
+.admin h1 span { color: var(--red); }
+.admin h2 { font-size: 42px; margin: 20px 0; }
+.admin p { font-size: 17px; overflow-wrap: anywhere; }
+.admin-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; }
+.admin [role=status] { min-height: 42px; padding: 10px 0; color: #a33200; }
+.admin .primary { padding: 14px 20px; background: var(--ink); color: white; border: none; }
+.admin .primary:hover { color: var(--red); }
+.admin .login { max-width: 450px; }
+.admin fieldset { margin: 0; padding: 0; border: none; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr); gap: 5vw; min-width: 0; }
+.admin aside { display: flex; flex-direction: column; gap: 12px; }
+.admin .record { text-align: left; font: 700 24px/1.1 var(--display); overflow-wrap: anywhere; }
+.admin .record small { display: block; margin-bottom: 5px; }
+.admin .record[aria-pressed=true] { color: #b23700; }
+.admin label { display: block; font: 600 13px monospace; margin-bottom: 16px; }
+.admin :is(label, form, aside) > :is(input, textarea, select):not(.chat input) { display: block; width: 100%; margin: 8px 0; border: 1px solid #bbb; background: white; padding: 12px; font: 16px/1.4 "DM Sans", sans-serif; }
+.admin .ask { display: block; margin-top: 16px; }
+@media (max-width: 700px) {
+  .admin fieldset { grid-template-columns: minmax(0,1fr); }
+  .admin aside { max-height: 270px; overflow-y: auto; }
+}
