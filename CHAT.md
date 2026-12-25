@@ -37,7 +37,7 @@ Setup adds random RAG_TOKEN and LOCAL_ADMIN_KEY values and a loopback RAG_URL
 to .env.local if missing. The local database is .ask-j/knowledge.db. Keep it
 private and back it up separately. On a fresh machine the first search downloads
 sentence-transformers/all-MiniLM-L6-v2 to .ask-j/cache. This checkout also
-supports an offline copy under .ask-j/model. Run one service worker per model.
+supports an offline copy with tokenizer.json and model.onnx under .ask-j/model. Run one service worker per model.
 
 Set OPENROUTER_API_KEY in .env.local and restart Next.js. A key from
 https://openrouter.ai/settings/keys enables openrouter/free, which takes precedence
@@ -90,8 +90,12 @@ snapshot. Changes made in PostgreSQL are not copied back automatically.
    The tables live in a private schema with RLS and no browser grants. Use a
    trusted server database connection with access to the owner-only tables.
    The local SQLite database is separate. No local data is automatically copied.
-2. Run FastAPI on a Python host with sufficient memory for PyTorch. Install
-   backend/requirements.txt and start from the repo root with
+2. Run FastAPI with ONNX Runtime. From the repository root, prefetch the model
+   during the build to avoid downloading it on the first request.
+
+       pip install -r backend/requirements.txt && python -m backend.embeddings
+
+   Start one worker with
    .venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8010
    behind HTTPS. Use a fresh random RAG_TOKEN (32+ characters) and set
    RAG_DATABASE_URL to the Supabase PostgreSQL connection URI with SSL enabled.

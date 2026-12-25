@@ -65,8 +65,8 @@ function topic(text: string) {
 function scoreRequest(question: string) {
   const sheet = /\b(mark\s*sheet|report card|subject[- ]?wise marks)\b/i.test(question);
   const percent = /\b(percent|percentage)\b|%/i.test(question);
-  if (!sheet && ((!percent && !/\b(score|marks|scored)\b/i.test(question)) ||
-      question.toLowerCase().replace(/^and\s+/, "").replace(/%/g, "").replace(/\b(percent|percentage|tell|me|please|what|is|was|did|how|many|much|the|his|he|jaimil|gorajiya|s|of|in|for|class|standard|std|10th|10|tenth|ssc|12th|12|twelfth|hsc|total|overall|score|scored|marks|exam|exams|get)\b/g, "")
+  if (!sheet && ((!percent && !/\b(score|marks|results?|scored)\b/i.test(question)) ||
+      question.toLowerCase().replace(/^and\s+/, "").replace(/%/g, "").replace(/\b(percent|percentage|tell|me|please|what|is|was|did|how|many|much|the|his|he|jaimil|gorajiya|s|of|in|for|class|standard|std|10th|10|tenth|ssc|12th|12|twelfth|hsc|total|overall|score|results?|scored|marks|exam|exams|get)\b/g, "")
         .replace(/[\s?.!'’]/g, ""))) return;
   const tenth = /\b(10th|tenth|ssc|class 10)\b/i;
   const twelfth = /\b(12th|twelfth|hsc|class 12)\b/i;
@@ -118,12 +118,17 @@ async function searchKnowledge(query: string, signal: AbortSignal): Promise<Matc
   try {
     const response = await rag("search", JSON.stringify({query}), "application/json",
       signal);
-    if (!response.ok) throw Error("Search unavailable");
+    if (!response.ok) {
+      console.warn("Knowledge search failed", {status: response.status});
+      return null;
+    }
     const { matches } = await response.json();
     if (!Array.isArray(matches)) throw Error("Invalid search response");
     return matches;
-  } catch {
-    console.warn("Knowledge service unavailable. Using public profile only.");
+  } catch (error) {
+    console.warn("Knowledge search failed", {
+      reason: signal.aborted ? "deadline or cancellation" : error instanceof Error ? error.name : "unknown",
+    });
     return null;
   }
 }
@@ -178,12 +183,12 @@ export async function POST(req: Request) {
       return Response.json({answer: project.name + " — " + project.brief});
     const examQuery = /\b(10th|12th|ssc|hsc|tenth|twelfth|class 10|class 12)\b/i;
     const priorExam = questions.at(-2)?.match(examQuery)?.[0];
-    const followup = question.match(/^(?:and |what about )?(?:his )?(percentage|marks|score|mark\s*sheet|report card)\??$/i);
+    const followup = question.match(/^(?:and |what about )?(?:his )?(percentage|marks|score|results?|mark\s*sheet|report card)\??$/i);
     const marks = scoreRequest(priorExam && followup ? priorExam + " " + followup[1] : question);
     const searchQuery = marks ? "Tell me the " + marks.standard + " standard score of Jaimil" : query;
     // Give knowledge-only questions time to finish without slowing profile lookups.
     const local = project ? documents.filter(d => d.title === project.name) : rank(query);
-    const lookup = AbortSignal.any([signal, AbortSignal.timeout(marks || !local.length ? 6000 : 2000)]);
+    const lookup = AbortSignal.any([signal, AbortSignal.timeout(marks || !local.length ? 15000 : 2000)]);
     const [context, matches] = await Promise.all([
       project || !embedding ? local : retrieve(query, lookup),
       configured ? searchKnowledge(searchQuery, lookup) : [],

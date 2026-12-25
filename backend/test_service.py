@@ -6,10 +6,19 @@ from unittest.mock import patch
 import pymupdf
 from docx import Document
 from fastapi.testclient import TestClient
-from .main import app
+from .main import app, Entry, index
 
 
 class KnowledgeTests(unittest.TestCase):
+    def test_long_document(self):
+        chunks = index(Entry(title="Example", category="Test", published=True,
+                             body="sample " * 520 + "final marker"))
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(chunks[-1][0].endswith("final marker"))
+        for _, vector in chunks:
+            self.assertEqual(len(vector), 384)
+            self.assertAlmostEqual(sum(x*x for x in vector), 1, places=5)
+
     def test_publication(self):
         with tempfile.TemporaryDirectory() as path, patch.dict(os.environ, {
             "RAG_DATABASE_URL": "", "RAG_SQLITE": path + "/test.db", "RAG_TOKEN": "x"*40

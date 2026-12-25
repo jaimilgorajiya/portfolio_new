@@ -55,7 +55,7 @@ try {
   })).json();
   assert.deepEqual(Object.keys(await ask("Hii")), ["answer"]);
   assert.equal((await ask("Jaimil’s mascot")).answer,"A red panda");
-  const question = "Tell me the 10th standard score of jaimil";
+  const question = "10th standard result";
   const score = (await ask(question)).answer;
   assert.equal(score, "468/600");
   assert.equal((await ask("and 10th percentage", [question], [score])).answer, "78%");
