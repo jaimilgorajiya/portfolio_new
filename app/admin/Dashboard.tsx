@@ -102,16 +102,19 @@ export default function Dashboard({auth, local}: {
           <aside>
             <small>{entries.length} entries · {entries.filter(e=>e.published).length} public</small>
             <button className="primary" onClick={() => {setEntry(blank);setMessage("");}}>+ New entry</button>
-            <select aria-label="Filter categories" value={filter} onChange={e=>setFilter(e.target.value)}>
-              <option value="">All categories</option>
-              {categories.map(c=><option key={c}>{c}</option>)}
-            </select>
-            {entries.filter(e=>!filter || e.category===filter).map(e=>(
-              <button className="record" key={e.id} aria-pressed={entry.id===e.id}
-                onClick={()=>{setEntry(e);setMessage("");}}>
-                <small>{e.published ? "Public" : "Draft"} / {e.category}</small>{e.title}
-              </button>
-            ))}
+            <details>
+              <summary>Saved entries</summary>
+              <select aria-label="Filter categories" value={filter} onChange={e=>setFilter(e.target.value)}>
+                <option value="">All categories</option>
+                {categories.map(c=><option key={c}>{c}</option>)}
+              </select>
+              {entries.filter(e=>!filter || e.category===filter).map(e=>(
+                <button className="record" key={e.id} aria-pressed={entry.id===e.id}
+                  onClick={()=>{setEntry(e);setMessage("");}}>
+                  <small>{e.published ? "Public" : "Draft"} / {e.category}</small>{e.title}
+                </button>
+              ))}
+            </details>
           </aside>
           <div>
             <h2>{entry.id ? "Edit entry" : "New entry"}</h2>

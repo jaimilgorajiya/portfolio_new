@@ -14,8 +14,7 @@ async function* tokens(response: Response): AsyncGenerator<string, undefined> {
         if (data === "[DONE]") return;
         if (!data) continue;
         const event = JSON.parse(data);
-        const reason = event.choices?.[0]?.finish_reason;
-if (reason) console.log("FINISH REASON:", reason);
+        if (Number(event.error?.code ?? event.choices?.[0]?.error?.code) === 429) throw Error("rate-limit");
         if (event.error) throw Error("Stream failed");
         const text = event.choices?.[0]?.delta?.content;
         if (typeof text === "string" && text) yield text;

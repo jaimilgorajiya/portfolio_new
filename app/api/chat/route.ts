@@ -1,4 +1,5 @@
-import { conversation, instructions, quickReply } from "./conversation";
+import { degreeRequest, bcaAnswer, lookupMca } from "./degree";
+import { conversation, instructions, quickReply, portfolioReply } from "./conversation";
 import { streamAnswer } from "./stream";
 import { documents, rank } from "./knowledge";
 
@@ -6,6 +7,8 @@ import { configured, rag } from "../rag";
 import { chat } from "./config";
 
 const { base, model, key, embedding } = chat;
+
+let resumeAt = 0;
 
 async function request(path: string, payload: object, signal: AbortSignal) {
   const response = await fetch(`${base}/${path}`, {
@@ -16,7 +19,12 @@ async function request(path: string, payload: object, signal: AbortSignal) {
     redirect: "error",
     signal,
   });
-  if (response.status === 429) throw Error("rate-limit");
+  if (response.status === 429) {
+    const retry = response.headers.get("retry-after") ?? "";
+    const until = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
+    resumeAt = Math.max(resumeAt, until > Date.now() ? until : Date.now() + 60000);
+    throw Error("rate-limit");
+  }
   if (!response.ok) throw Error("Provider HTTP " + response.status);
   return response;
 }
@@ -33,9 +41,9 @@ async function embed(input: string[], signal: AbortSignal): Promise<number[][]> 
 
 let vectors: Promise<number[][]> | undefined;
 async function retrieve(query: string, signal: AbortSignal) {
-  if (!embedding) return rank(query);
+  if (!embedding || Date.now() < resumeAt) return rank(query);
   try {
-    vectors ??= embed(documents.map(d => d.title + "\n" + d.text), AbortSignal.timeout(20000))
+    vectors ??= embed(documents.map(d => d.title + "\n" + d.text), signal)
       .catch(error => { vectors = undefined; throw error; });
     const [rows, [question]] = await Promise.all([vectors, embed([query], signal)]);
     return rank(query, rows.map(row => row.reduce((sum, v, i) => sum + v * question[i], 0)));
@@ -53,29 +61,70 @@ function topic(text: string) {
     .join(" ");
 }
 
+// Only shortcut an unambiguous total from the requested school exam.
+function scoreRequest(question: string) {
+  const sheet = /\b(mark\s*sheet|report card|subject[- ]?wise marks)\b/i.test(question);
+  const percent = /\b(percent|percentage)\b|%/i.test(question);
+  if (!sheet && ((!percent && !/\b(score|marks|scored)\b/i.test(question)) ||
+      question.toLowerCase().replace(/^and\s+/, "").replace(/%/g, "").replace(/\b(percent|percentage|tell|me|please|what|is|was|did|how|many|much|the|his|he|jaimil|gorajiya|s|of|in|for|class|standard|std|10th|10|tenth|ssc|12th|12|twelfth|hsc|total|overall|score|scored|marks|exam|exams|get)\b/g, "")
+        .replace(/[\s?.!'’]/g, ""))) return;
+  const tenth = /\b(10th|tenth|ssc|class 10)\b/i;
+  const twelfth = /\b(12th|twelfth|hsc|class 12)\b/i;
+  if (tenth.test(question) === twelfth.test(question)) return;
+  const [exam, other] = tenth.test(question) ? [tenth, twelfth] : [twelfth, tenth];
+  return { exam, other, percent, sheet, standard: exam === tenth ? "10th" : "12th" };
+}
+
+function schoolScore(request: NonNullable<ReturnType<typeof scoreRequest>>, matches: Match[]) {
+  const { exam, other, percent } = request;
+  const scores = new Set<string>();
+  const breakdowns = new Set<string>();
+  for (const { title, text } of matches) {
+    const source = title + " " + text;
+    if (!exam.test(source) || other.test(source)) continue;
+    // A chunk can start with the previous exam’s total before the next heading.
+    const record = exam.test(title) ? text : text.slice(text.search(exam));
+    if (request.sheet) {
+      // Only display subject rows that reconcile with the published total.
+      const rows = [...record.matchAll(/\b(?:Grade|[A-F]\d)\s+([A-Za-z &]{2,45})\s+\(\d{2,3}\):\s*(?:\d+\s*\+\s*\d+\s*=\s*)?(\d{1,3}),/g)];
+      const total = record.match(/\bTotal:\s*(\d+) out of (\d+)/i);
+      if (total && rows.length && rows.length * 100 === +total[2] &&
+          rows.every(row => +row[2] <= 100) && rows.reduce((sum, row) => sum + Number(row[2]), 0) === +total[1])
+        breakdowns.add(rows.map(row => row[1].replace(/ (FL|SL)$/, "") + " — " + row[2]).join("\n"));
+    }
+    for (const match of record.matchAll(/\b(\d{1,4})\s*(?:out of|\/)\s*(\d{3,4})\b/gi)) {
+      if (+match[2] > 100 && +match[1] <= +match[2]) scores.add(match[1] + "/" + match[2]);
+    }
+  }
+  if (scores.size !== 1) return;
+  const [score] = scores;
+  if (request.sheet) {
+    const header = request.standard + " standard · " + score;
+    return breakdowns.size === 1 ? header + "\n" + [...breakdowns][0] : header + "\nI couldn’t verify the subject marks.";
+  }
+  const [earned, total] = score.split("/").map(Number);
+  return percent ? Number((earned * 100 / total).toFixed(2)) + "%" : score;
+}
+
 function faqAnswer(question: string, matches: Match[]) {
   const key = topic(question);
   if (!key || /[^\x00-\x7f’]/.test(question)) return;
   const exact = matches.filter(m => m.score >= 0.6 && topic(m.title) === key &&
     /^(who|what)\b/i.test(m.title) && m.text.length <= 350);
-  if (exact.length === 1) return exact[0];
+  if (exact.length && exact.every(m => m.text === exact[0].text)) return exact[0];
 }
 
-async function searchKnowledge(query: string, signal: AbortSignal): Promise<Match[]> {
+async function searchKnowledge(query: string, signal: AbortSignal): Promise<Match[] | null> {
   try {
     const response = await rag("search", JSON.stringify({query}), "application/json",
-      AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+      signal);
     if (!response.ok) throw Error("Search unavailable");
     const { matches } = await response.json();
-    const seen = new Set<string>();
-    return matches.filter((match: Match) => {
-      if (seen.has(match.text)) return false;
-      seen.add(match.text);
-      return true;
-    });
+    if (!Array.isArray(matches)) throw Error("Invalid search response");
+    return matches;
   } catch {
     console.warn("Knowledge service unavailable. Using public profile only.");
-    return [];
+    return null;
   }
 }
 
@@ -94,7 +143,6 @@ function allowed(req: Request) {
 
 export async function POST(req: Request) {
   const error = (message: string, status: number) => Response.json({ error: message }, { status });
-  if (!base || !model) return error("The chat model isn’t connected yet.", 503);
   if (!req.headers.get("content-type")?.includes("application/json") || Number(req.headers.get("content-length")) > 8192)
     return error("Invalid request.", 400);
   if (!allowed(req)) return error("Please try again in a minute.", 429);
@@ -113,20 +161,53 @@ export async function POST(req: Request) {
   try {
     const instant = quickReply(questions.at(-1).trim());
     if (instant) return Response.json({answer: instant});
+    const requestInfo = degreeRequest(questions);
+    if (requestInfo) {
+      const {degree, kind, semester} = requestInfo;
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
+      const search = async (query: string) => configured ? (await searchKnowledge(query, deadline) ?? []) : [];
+      const answer = degree === "MCA"
+        ? await lookupMca(kind, semester, search)
+        : bcaAnswer(kind, await search("BCA Semester VI Statement of Marks with all-semester summary CGPA"), semester);
+      return Response.json({answer});
+    }
     const turn = conversation(questions, answers);
     if (turn.answer) return Response.json({answer: turn.answer});
     const {question, query, history, project} = turn;
     if (project && /^(tell me (more )?about |more (on|about) )?(the )?(first|second|third|fourth|last) (one|project|app|tool)[.!?]*$/i.test(question))
       return Response.json({answer: project.name + " — " + project.brief});
-    const [context, personal] = await Promise.all([
-      project ? documents.filter(d => d.title === project.name) : retrieve(query, signal),
-      configured ? searchKnowledge(query, signal) : [],
+    const examQuery = /\b(10th|12th|ssc|hsc|tenth|twelfth|class 10|class 12)\b/i;
+    const priorExam = questions.at(-2)?.match(examQuery)?.[0];
+    const followup = question.match(/^(?:and |what about )?(?:his )?(percentage|marks|score|mark\s*sheet|report card)\??$/i);
+    const marks = scoreRequest(priorExam && followup ? priorExam + " " + followup[1] : question);
+    const searchQuery = marks ? "Tell me the " + marks.standard + " standard score of Jaimil" : query;
+    // Give knowledge-only questions time to finish without slowing profile lookups.
+    const local = project ? documents.filter(d => d.title === project.name) : rank(query);
+    const lookup = AbortSignal.any([signal, AbortSignal.timeout(marks || !local.length ? 6000 : 2000)]);
+    const [context, matches] = await Promise.all([
+      project || !embedding ? local : retrieve(query, lookup),
+      configured ? searchKnowledge(searchQuery, lookup) : [],
     ]);
+    if (matches === null && marks)
+      return error("I couldn’t reach the knowledge base. Please try again.", 503);
+    if (matches === null && !local.length)
+      return Response.json({answer: portfolioReply(question, project)});
+    // Identical answers can have different FAQ titles. Match before deduplicating.
+    const personal = matches ?? [];
+    const score = marks && schoolScore(marks, personal);
+    if (score) return Response.json({answer: score});
     const faq = faqAnswer(question, personal);
     if (faq) return Response.json({answer: faq.text});
-    const excerpts = [...personal.map(({title, text}) => ({title, text})), ...context];
+    const unique = personal.filter((m, i) => personal.findIndex(other => other.text === m.text) === i);
+    const excerpts = [...unique.map(({title, text}) => ({title, text})), ...context];
     if (!excerpts.length)
       return Response.json({answer: "I couldn’t find that in Jaimil’s published information. Could you give me a little more detail?"});
+    // Share the first-token deadline across retries, then let the stream finish.
+    const fallback = () => Response.json({answer: portfolioReply(question, project)});
+    if (!base || !model || Date.now() < resumeAt) return fallback();
+    const generation = new AbortController();
+    const deadline = setTimeout(() => generation.abort(), 8000);
+    const modelSignal = AbortSignal.any([signal, generation.signal]);
     const payload = {
       ...(req.headers.get("accept") === "text/plain" ? {stream: true} : {}),
       model, temperature: 0.2, max_tokens: 1500,
@@ -135,27 +216,34 @@ export async function POST(req: Request) {
         { role: "user", content: JSON.stringify({ excerpts, history, project: project?.name, question }) },
       ],
     };
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const response = await request("chat/completions", payload, signal);
-        if (response.headers.get("content-type")?.includes("text/event-stream"))
-          return await streamAnswer(response);
-        const result = await response.json();
-        const answer = result.choices?.[0]?.message?.content;
-        if (!answer) console.log("MODEL RESPONSE:", model, JSON.stringify(result));
-        if (typeof answer !== "string" || !answer.trim()) throw Error("Empty reply");
-        return Response.json({answer: answer.trim()});
-      } catch (cause) {
-        const reason = cause instanceof Error ? cause.message : "";
-        const retryable = reason === "Empty reply" || /^Provider HTTP 5/.test(reason) || cause instanceof TypeError;
-        console.warn("Chat generation failed", signal.aborted ? "aborted" :
-          /^(Provider HTTP \d{3}|Empty reply|rate-limit)$/.test(reason) ? reason : "request error");
-        if (attempt || !retryable || signal.aborted) throw cause;
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const response = await request("chat/completions", payload, modelSignal);
+          if (response.headers.get("content-type")?.includes("text/event-stream"))
+            return await streamAnswer(response);
+          const result = await response.json();
+          const answer = result.choices?.[0]?.message?.content;
+          if (Number(result.error?.code) === 429) throw Error("rate-limit");
+          if (typeof answer !== "string" || !answer.trim()) throw Error("Empty reply");
+          return Response.json({answer: answer.trim()});
+        } catch (cause) {
+          const reason = cause instanceof Error ? cause.message : "";
+          const retryable = reason === "Empty reply" || /^Provider HTTP 5/.test(reason) || cause instanceof TypeError;
+          console.warn("Chat generation failed", signal.aborted ? "aborted" :
+            /^(Provider HTTP \d{3}|Empty reply|rate-limit)$/.test(reason) ? reason : "request error");
+          if (reason === "rate-limit") {
+            if (resumeAt <= Date.now()) resumeAt = Date.now() + 60000;
+            return fallback();
+          }
+          if (signal.aborted) throw cause;
+          if (generation.signal.aborted || attempt || !retryable) return fallback();
+        }
       }
+    } finally {
+      clearTimeout(deadline);
     }
-  } catch (cause) {
-    if (cause instanceof Error && cause.message === "rate-limit")
-      return error("The model’s request limit has been reached. Please try later or email Jaimil.", 429);
+  } catch {
     return error("The assistant is unavailable right now. Please try again later.", 502);
   }
 }

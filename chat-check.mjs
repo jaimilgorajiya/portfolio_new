@@ -13,8 +13,12 @@ const mock = createServer(async (req,res)=>{
   const body = JSON.parse(raw);
   res.setHeader("Content-Type","application/json");
   if (req.url === "/search") {
-    const matches = body.query.includes("mascot")
-      ? [{title:"What is the mascot of Jaimil?", text:"A red panda", score:0.8}] : [];
+    if (body.query === "Inventory timeout") return;
+    if (body.query.includes("mascot")) await delay(2200);
+    const matches = body.query.includes("10th")
+      ? [{title:"SSC result", text:"Scored 468 out of 600 in March 2019. Grade B1.", score:0.9}]
+      : body.query.includes("mascot")
+      ? [{title:"Mascot notes", text:"A red panda", score:0.9}, {title:"What is the mascot of Jaimil?", text:"A red panda", score:0.8}] : [];
     res.end(JSON.stringify({matches}));
   } else if (body.input) {
     if(body.input.length > 1) indexes++;
@@ -27,6 +31,7 @@ const mock = createServer(async (req,res)=>{
     }
     contexts.push(JSON.parse(body.messages[1].content));
     prompts.push(JSON.stringify(JSON.parse(body.messages[1].content).excerpts));
+    if (contexts.at(-1).question === "Inventory timeout") return;
     if (body.stream) {
       res.setHeader("Content-Type","text/event-stream");
       res.write('data: {"choices":[{"delta":{"content":"Mock "}}]}\n\n');
@@ -45,14 +50,15 @@ try {
   for(let i=0;i<50;i++){
     try {await fetch(base);break} catch {await delay(100)}
   }
-  const ask = async question => (await fetch(base+"/api/chat", {
-    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({questions:[question]}),
+  const ask = async (question, previous = [], answers = []) => (await fetch(base+"/api/chat", {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({questions:[...previous, question], answers}),
   })).json();
   assert.deepEqual(Object.keys(await ask("Hii")), ["answer"]);
-  for (const question of ["What is the mascot of Jaimil Gorajiya?", "Jaimil’s mascot"])
-    assert.equal((await ask(question)).answer,"A red panda");
-  for (const q of ["What has Jaimil built?", "Where does he work?"])
-    assert.ok((await ask(q)).answer);
+  assert.equal((await ask("Jaimil’s mascot")).answer,"A red panda");
+  const question = "Tell me the 10th standard score of jaimil";
+  const score = (await ask(question)).answer;
+  assert.equal(score, "468/600");
+  assert.equal((await ask("and 10th percentage", [question], [score])).answer, "78%");
   assert.equal(prompts.length,0);
   assert.equal((await ask("retry test")).answer,"Mock response");
   assert.equal(prompts.length,2);
@@ -62,6 +68,13 @@ try {
     page.setDefaultTimeout(4000);
     await page.goto(base,{waitUntil:"networkidle"});
     await page.click(".ask");
+    await page.locator(".chat").waitFor();
+    await page.waitForTimeout(250);
+    const box = await page.locator(".chat").boundingBox();
+    const launcher = await page.locator(".ask").boundingBox();
+    assert.ok(box.x > 0 && width - box.x - box.width < 32);
+    assert.ok(box.y > 0 && Math.abs(launcher.y - box.y - box.height - 12) < 2);
+    assert.notEqual(await page.evaluate(() => getComputedStyle(document.body).overflowY), "hidden");
     for(const [q,term] of [["Who is his employer?","Iflora Info"],["Tell me about Inventory","barcode"],["What technology does it use?","Web Speech API"]]){
       await page.fill(".chat input",q);
       await page.press(".chat input","Enter");
@@ -75,15 +88,25 @@ try {
         assert.ok(last.excerpts.every(d=>d.title==="Inventory"));
       } else assert.deepEqual(last.history, []);
     }
+    await page.click(".ask");
+    assert.equal(await page.locator(".chat").isVisible(),false);
+    await page.click(".ask");
+    assert.equal(await page.locator(".question").count(),3);
     await page.click('[aria-label="Clear chat"]');
     assert.equal(await page.locator(".question").count(),0);
     await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".chat").isVisible(),false);
     await page.close();
   }
+  const start = Date.now();
+  const stalled = await ask("Inventory timeout");
+  assert.match(stalled.answer, /^Inventory — /);
+  assert.ok(Date.now() - start < 12000);
   assert.equal(indexes,1);
   console.log("Chat UI, retrieval, follow-up and embedding cache passed.");
 } finally {
   await browser?.close();
   app.kill();
+  mock.closeAllConnections();
   mock.close();
 }

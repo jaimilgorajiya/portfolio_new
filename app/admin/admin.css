@@ -10,11 +10,12 @@
 .admin .login { max-width: 450px; }
 .admin fieldset { margin: 0; padding: 0; border: none; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr); gap: 5vw; min-width: 0; }
 .admin aside { display: flex; flex-direction: column; gap: 12px; }
-.admin .record { text-align: left; font: 700 24px/1.1 var(--display); overflow-wrap: anywhere; }
+.admin summary { cursor: pointer; padding: 12px 0; font-weight: 700; }
+.admin .record { width: 100%; text-align: left; font: 700 24px/1.1 var(--display); overflow-wrap: anywhere; }
 .admin .record small { display: block; margin-bottom: 5px; }
 .admin .record[aria-pressed=true] { color: #b23700; }
 .admin label { display: block; font: 600 13px monospace; margin-bottom: 16px; }
-.admin :is(label, form, aside) > :is(input, textarea, select):not(.chat input) { display: block; width: 100%; margin: 8px 0; border: 1px solid #bbb; background: white; padding: 12px; font: 16px/1.4 "DM Sans", sans-serif; }
+.admin :is(label, form, aside, details) > :is(input, textarea, select):not(.chat input) { display: block; width: 100%; margin: 8px 0; border: 1px solid #bbb; background: white; padding: 12px; font: 16px/1.4 "DM Sans", sans-serif; }
 .admin .ask { display: block; margin-top: 16px; }
 @media (max-width: 700px) {
   .admin fieldset { grid-template-columns: minmax(0,1fr); }

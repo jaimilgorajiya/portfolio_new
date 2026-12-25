@@ -9,7 +9,9 @@ const prompts = [
 ];
 
 export default function Chat() {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const launcher = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const follow = useRef(true);
@@ -17,9 +19,35 @@ export default function Chat() {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
 
+  function minimize() {
+    setOpen(false);
+    launcher.current?.focus({preventScroll: true});
+  }
+
   useEffect(() => {
-    if (follow.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [turns]);
+    if (!open) return;
+    const viewport = window.visualViewport;
+    const resize = () => {
+      if (!viewport) return;
+      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      panel.current?.style.setProperty("--keyboard", inset + "px");
+      panel.current?.style.setProperty("--visible", viewport.height + "px");
+      if (follow.current) log.current.scrollTop = log.current.scrollHeight;
+    };
+    resize();
+    viewport?.addEventListener("resize", resize);
+    viewport?.addEventListener("scroll", resize);
+    if (matchMedia("(pointer: fine)").matches) input.current.focus({preventScroll: true});
+    else panel.current?.focus({preventScroll: true});
+    return () => {
+      viewport?.removeEventListener("resize", resize);
+      viewport?.removeEventListener("scroll", resize);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open && follow.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [turns, open]);
 
   async function ask(value: string) {
     const question = value.trim();
@@ -63,23 +91,30 @@ export default function Chat() {
 
   return (
     <>
-      <button className="ask" onClick={() => { dialog.current.showModal(); input.current.focus(); }}>Ask J. ↗</button>
-      <dialog ref={dialog} className="chat" aria-label="Jaimil’s AI assistant" data-lenis-prevent>
+      <button className="ask pixel-prompt" ref={launcher} aria-expanded={open} aria-controls="ask-panel"
+        aria-label={open ? "Minimize chat" : "Ask J."} onClick={() => open ? minimize() : setOpen(true)}>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {open ? <path d="m6 9 6 6 6-6"/> : <path d="M20 15a4 4 0 0 1-4 4H9l-6 3V7a4 4 0 0 1 4-4h9a4 4 0 0 1 4 4zM8 9h7m-7 4h4"/>}
+        </svg>
+        {!open && "Ask J."}
+      </button>
+      <div id="ask-panel" ref={panel} hidden={!open} role="dialog" tabIndex={-1}
+        className="chat" aria-label="Jaimil’s AI assistant" data-lenis-prevent
+        onKeyDown={e => { if (e.key === "Escape") minimize(); }}>
         <div className="chat-head">
           <Image src="/jaimil-window.png" alt="" loading="eager" width={42} height={42} />
           <div><strong>Ask J<span>.</span></strong><small>Jaimil’s AI assistant</small></div>
           {turns.length > 0 && <button aria-label="Clear chat" title="Clear chat" disabled={busy}
             onClick={() => {setTurns([]); setDraft(""); input.current.focus();}}>↺</button>}
-          <button aria-label="Close chat" onClick={() => dialog.current.close()}>×</button>
+          <button aria-label="Close chat" title="Minimize chat" onClick={minimize}>×</button>
         </div>
         <div className="chat-log" role="log" aria-busy={busy} ref={log} onScroll={e=>{
           const el = e.currentTarget;
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 50;
         }}>
           {!turns.length && <div className="chat-welcome">
-            <h2>Curious about<br/>Jaimil<span>?</span></h2>
-            <p>Ask about his work, background or next move.</p>
-            <div>{prompts.map(([label, q]) => <button key={q} onClick={() => ask(q)}>{label}</button>)}</div>
+            <p className="answer">Hi, I’m Ask J, Jaimil’s personal chatbot! 👋<br/>What would you like to know about him?</p>
+            <div>{prompts.map(([label, q]) => <button key={q} onClick={() => ask(q)}>{label}<span aria-hidden="true">↗</span></button>)}</div>
           </div>}
           {turns.map((turn,i) => (
             <div key={i} className="chat-turn">
@@ -94,10 +129,14 @@ export default function Chat() {
         <form onSubmit={e => { e.preventDefault(); ask(draft); }}>
           <input ref={input} aria-label="Question about Jaimil" placeholder="Ask about Jaimil…" maxLength={400}
             value={draft} onChange={e => setDraft(e.target.value)} />
-          <button aria-label="Send question" disabled={busy || !draft.trim()}>↑</button>
+          <button aria-label="Send question" disabled={busy || !draft.trim()}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 20V4m-7 7 7-7 7 7"/>
+            </svg>
+          </button>
         </form>
         <div className="chat-note">Questions go to AI. Keep private details out.</div>
-      </dialog>
+      </div>
     </>
   );
 }

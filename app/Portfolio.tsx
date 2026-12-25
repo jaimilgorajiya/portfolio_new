@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import SkillsBackground from "@/components/skills-background";
 import Chat from "./Chat";
 import Image from "next/image";
 import gsap from "gsap";
@@ -269,22 +270,13 @@ export default function Portfolio({ chatEnabled }: { chatEnabled: boolean }) {
           {links({ Live: project.live, GitHub: project.code })}
         </dialog>
         <section id="Skills">
+          <SkillsBackground />
           <small>03 / Skills</small>
           {p.skills.map((s) => (
             <div key={s} className="skill">
               {s}
             </div>
           ))}
-          <div className="skill-pattern" aria-hidden="true">
-            {Array.from({ length: 56 * 7 }, (_, i) => {
-              const column = Math.floor(i / 7);
-              const row = i % 7;
-              const center = 3 + 1.9 * Math.sin(column / 4.5);
-              const noise = ((column * 37 + row * 17 + column * row * 3) % 29) / 29;
-              const intensity = Math.round(4 - Math.abs(row - center) * 1.5 - noise * 3);
-              return <i key={i} data-tone={Math.max(0, intensity)} />;
-            })}
-          </div>
         </section>
         {[
           { title: "Experience", entries: p.experience },
